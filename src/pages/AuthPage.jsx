@@ -136,6 +136,23 @@ function AuthPage({ mode }) {
             </h1>
           </div>
         </div>
+        {!isSignup && (
+          <nav aria-label="Login type" className="mb-6 grid grid-cols-2 rounded-xl bg-[#f1f4f0] p-1">
+            <Link
+              aria-current="page"
+              className="rounded-lg bg-white px-3 py-2.5 text-center text-sm font-semibold text-[#145b3c] shadow-sm"
+              to="/login"
+            >
+              Member Login
+            </Link>
+            <Link
+              className="rounded-lg px-3 py-2.5 text-center text-sm font-medium text-[#647169] transition hover:text-[#145b3c]"
+              to="/admin/login"
+            >
+              Admin Login
+            </Link>
+          </nav>
+        )}
         <p className="mb-6 text-sm leading-6 text-[#738078]">
           {isSignup
             ? 'Join a community that brings golf and giving together.'

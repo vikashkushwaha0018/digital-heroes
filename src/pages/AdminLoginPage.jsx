@@ -108,6 +108,21 @@ function AdminLoginPage() {
               <HeartHandshake size={18} />
               Digital Heroes
             </Link>
+            <nav aria-label="Login type" className="mb-7 grid grid-cols-2 rounded-xl bg-slate-100 p-1">
+              <Link
+                className="rounded-lg px-3 py-2.5 text-center text-sm font-medium text-slate-600 transition hover:text-emerald-800"
+                to="/login"
+              >
+                Member Login
+              </Link>
+              <Link
+                aria-current="page"
+                className="rounded-lg bg-white px-3 py-2.5 text-center text-sm font-semibold text-emerald-800 shadow-sm"
+                to="/admin/login"
+              >
+                Admin Login
+              </Link>
+            </nav>
             <div className="mb-8">
               <p className="text-xs font-semibold uppercase tracking-[0.18em] text-emerald-800">
                 Secure workspace
@@ -176,10 +191,7 @@ function AdminLoginPage() {
               </button>
             </form>
             <p className="mt-7 text-center text-xs leading-5 text-slate-500">
-              Admin access is granted by a database administrator.{' '}
-              <Link className="font-semibold text-emerald-800 hover:text-emerald-950" to="/login">
-                Member sign in
-              </Link>
+              Admin access is granted by a database administrator.
             </p>
           </div>
         </div>
