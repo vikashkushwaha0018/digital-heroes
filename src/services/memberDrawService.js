@@ -72,6 +72,18 @@ export async function loadMemberDrawDashboard() {
     prizePools = data
   }
 
+  const winnerDrawIds = [...new Set(winnerResult.data.map((winner) => winner.draw_id))]
+  let finalizedWinnerDraws = new Set()
+  if (winnerDrawIds.length) {
+    const { data, error } = await client.rpc('member_draw_winner_finalization', {
+      p_draw_ids: winnerDrawIds,
+    })
+    throwIfError(error)
+    finalizedWinnerDraws = new Set(
+      data.filter((draw) => draw.finalized).map((draw) => draw.draw_id),
+    )
+  }
+
   const entriesByDraw = new Map()
   for (const entry of entryResult.data) {
     if (!entriesByDraw.has(entry.draw_id)) entriesByDraw.set(entry.draw_id, [])
@@ -100,7 +112,11 @@ export async function loadMemberDrawDashboard() {
     entries: entryResult.data,
     winners: winnerResult.data
       .filter((winner) => allDrawsById.get(winner.draw_id)?.status === 'published')
-      .map((winner) => ({ ...winner, draw: allDrawsById.get(winner.draw_id) })),
+      .map((winner) => ({
+        ...winner,
+        draw: allDrawsById.get(winner.draw_id),
+        accountingFinalized: finalizedWinnerDraws.has(winner.draw_id),
+      })),
     entryDraws: allDrawsById,
     eligibility: new Map(eligibility.map((item) => [item.draw_id, item.result])),
   }

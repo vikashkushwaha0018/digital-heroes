@@ -51,14 +51,25 @@ Deno.serve(async (request) => {
   const adminClient = createClient(supabaseUrl, serviceRoleKey, {
     auth: { persistSession: false, autoRefreshToken: false },
   })
-  const { data, error } = await adminClient.rpc('process_razorpay_webhook', {
+  const keyId = Deno.env.get('RAZORPAY_KEY_ID') || ''
+  const paymentMode = keyId.startsWith('rzp_live_')
+    ? 'live'
+    : keyId.startsWith('rzp_test_')
+      ? 'test'
+      : 'unknown'
+  const { data, error } = await adminClient.rpc('process_razorpay_webhook_with_pool_accounting', {
     p_event_id: eventId,
     p_event_type: payload.event,
     p_payload: payload,
+    p_payment_mode: paymentMode,
   })
   if (error) {
-    console.error('razorpay-webhook event processing failed:', payload.event, error.code || 'database_error')
+    console.error('razorpay-webhook processing failed:', payload.event, error.code || 'database_error')
     return response(500, { error: 'Verified payment notification could not be processed.' })
   }
-  return response(200, data || { processed: true })
+  if (!data) {
+    console.error('razorpay-webhook processing returned no database result:', payload.event)
+    return response(500, { error: 'Verified payment notification could not be processed.' })
+  }
+  return response(200, data)
 })

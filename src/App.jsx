@@ -22,6 +22,7 @@ const AdminSettingsPage = lazy(() => import('./pages/admin/AdminSettingsPage.jsx
 const GolfScoresPage = lazy(() => import('./pages/GolfScoresPage.jsx'))
 const SubscriptionPage = lazy(() => import('./pages/SubscriptionPage.jsx'))
 const MemberPrizeDrawsPage = lazy(() => import('./pages/MemberPrizeDrawsPage.jsx'))
+import ResetPasswordPage from './pages/ResetPasswordPage.jsx'
 
 function RouteLoading() {
   return (
@@ -51,6 +52,7 @@ function App() {
       </Route>
       <Route path="/login" element={<AuthPage mode="login" />} />
       <Route path="/signup" element={<AuthPage mode="signup" />} />
+      <Route path='reset-password' element={<ResetPasswordPage/>}/>
       <Route element={<AppLayout />}>
         <Route path="charities" element={<CharitiesPage />} />
         <Route path="charities/:slug" element={<CharityDetailPage />} />
