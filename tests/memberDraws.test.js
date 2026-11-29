@@ -16,11 +16,21 @@ test('unpublished draw results are never passed to the member results view', () 
 
 test('member draw queries bind private entries and winnings to the authenticated identity', async () => {
   const service = await read('src/services/memberDrawService.js')
+  const migration = await read('supabase/migrations/20261023020000_verified_prize_pool_accounting.sql')
   assert.match(service, /client\.auth\.getUser\(\)/)
   assert.match(service, /\.from\('draw_entries'\)[\s\S]*?\.eq\('user_id', userId\)/)
   assert.match(service, /\.from\('winners'\)[\s\S]*?\.eq\('user_id', userId\)/)
+  assert.match(service, /rpc\('member_draw_winner_finalization'/)
+  assert.match(migration, /member_winners\.user_id = \(select auth\.uid\(\)\)/)
+  assert.match(migration, /pending_winners\.verification_status = 'pending'/)
   assert.match(service, /getMyDrawEligibility\(draw\.id\)/)
   assert.doesNotMatch(service, /\.from\('draw_entries'\)\s*\.insert/)
+})
+
+test('member winner amounts remain hidden until all published-draw winner checks are final', async () => {
+  const page = await read('src/pages/MemberPrizeDrawsPage.jsx')
+  assert.match(page, /winner\.accountingFinalized && winner\.verification_status === 'approved'/)
+  assert.match(page, /Award amount is not final until every winner in this draw is verified/)
 })
 
 test('entry-window status reflects configured open times without creating entries or defining eligibility', () => {
@@ -55,9 +65,22 @@ test('draw eligibility safely reports members without a qualifying subscription 
   const eligibilityFunction = migration.split('create or replace function public.get_draw_eligibility')[1]
     .split('create function public.get_my_subscription_status')[0]
   assert.match(eligibilityFunction, /coalesce\(snapshot\.qualifies, false\) as member_eligible/)
-  assert.match(eligibilityFunction, /when subscription_id is null then 'No subscription record is available\.'/)
   assert.match(eligibilityFunction, /return query[\s\S]*?explained_rows\.member_eligible/)
   assert.match(eligibilityFunction, /where \(requesting_admin and profile\.role = 'user'\)\s+or profile\.id = requesting_user_id/)
+})
+
+test('corrective eligibility migration qualifies output-column references and preserves access', async () => {
+  const migration = await read('supabase/migrations/20261024020000_qualify_draw_eligibility_subscription_id.sql')
+  assert.match(migration, /create or replace function public\.get_draw_eligibility\(\s*p_draw_id uuid,\s*p_page integer default 1,\s*p_page_size integer default 20\s*\)/)
+  assert.match(migration, /when eligibility_rows\.subscription_id is null then 'No subscription record is available\.'/)
+  assert.match(migration, /when eligibility_rows\.member_eligible then/)
+  assert.match(migration, /when eligibility_rows\.effective_status = 'invalid_period' then/)
+  assert.match(migration, /target_draw\.status not in \('scheduled', 'open', 'published'\)/)
+  assert.match(migration, /profile\.id = requesting_user_id/)
+  assert.match(migration, /returns table \([\s\S]*?subscription_id uuid,[\s\S]*?total_count bigint/)
+  assert.match(migration, /revoke all on function public\.get_draw_eligibility\(uuid, integer, integer\)\s+from public, anon/)
+  assert.match(migration, /grant execute on function public\.get_draw_eligibility\(uuid, integer, integer\)\s+to authenticated/)
+  assert.match(migration, /notify pgrst, 'reload schema';/)
 })
 
 test('member page shows result data only through published result guard and reports unknown draw date', async () => {
@@ -70,7 +93,29 @@ test('member page shows result data only through published result guard and repo
   assert.match(page, /payout_status/)
   assert.match(page, /pending product-owner approval/)
   assert.match(page, /Entry window status/)
-  assert.match(page, /No scheduled, open, or published monthly draws are currently available/)
+  assert.match(page, /No monthly draw has been configured for member display yet/)
+})
+
+test('member draw visibility matches the RLS-approved statuses and explains private drafts', async () => {
+  const service = await read('src/services/memberDrawService.js')
+  const adminService = await read('src/services/adminService.js')
+  const adminPage = await read('src/pages/admin/AdminDrawsPage.jsx')
+  const schema = await read('supabase/migrations/20261021170000_initial_schema.sql')
+
+  assert.match(service, /\.in\('status', \['scheduled', 'open', 'published'\]\)/)
+  assert.match(schema, /status in \('scheduled', 'open', 'published'\)\s+or \(select public\.is_admin\(\)\)/)
+  assert.match(adminService, /status: existing\?\.status \|\| 'draft'/)
+  assert.match(adminPage, /set its status to scheduled or open/)
+  assert.match(adminPage, /Drafts and cancelled periods are not visible to members/)
+})
+
+test('published member prize pools display each currency separately', async () => {
+  const page = await read('src/pages/MemberPrizeDrawsPage.jsx')
+  const migration = await read('supabase/migrations/20261023020000_verified_prize_pool_accounting.sql')
+  assert.match(page, /pools\.filter\(\(item\) => item\.tier === tier\.id\)/)
+  assert.match(page, /tierPools\.map\(\(pool\)/)
+  assert.match(page, /money\(pool\.total_amount, pool\.currency\)/)
+  assert.match(migration, /unique \(draw_id, tier, currency\)/)
 })
 
 test('draw execution is disabled in UI, client service, and additive database guard', async () => {

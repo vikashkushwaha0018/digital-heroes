@@ -275,48 +275,55 @@ export async function saveDraw(draw) {
     ? await client.from('draws').update(payload).eq('id', existing.id).select('id').single()
     : await client.from('draws').insert(payload).select('id').single()
   throwIfError(error)
-  const pools = [
-    { draw_id: data.id, tier: 'five_number', allocation_percentage: 40 },
-    { draw_id: data.id, tier: 'four_number', allocation_percentage: 35 },
-    { draw_id: data.id, tier: 'three_number', allocation_percentage: 25 },
-  ]
-  const { error: poolError } = await client
-    .from('prize_pools')
-    .upsert(pools, { onConflict: 'draw_id,tier', ignoreDuplicates: true })
-  throwIfError(poolError)
   return data.id
 }
 
-export async function loadDrawPrizePools(drawId) {
+export async function getPrizePoolFundingPercentage() {
   const client = requireClient()
-  const { data, error } = await client
-    .from('prize_pools')
-    .select('id, draw_id, tier, allocation_percentage, allocated_amount, rollover_amount, total_amount, currency')
-    .eq('draw_id', drawId)
-    .order('allocation_percentage', { ascending: false })
+  const { data, error } = await client.rpc('admin_get_prize_pool_funding_percentage')
   throwIfError(error)
   return data
 }
 
-export async function updateDrawPrizePool(poolId, changes) {
-  const allocatedAmount = Number(changes.allocated_amount)
-  const rolloverAmount = Number(changes.rollover_amount)
-  if (!Number.isFinite(allocatedAmount) || allocatedAmount < 0) {
-    throw new Error('Prize pool amount must be zero or greater.')
+export async function getPrizePoolFundingAudit() {
+  const client = requireClient()
+  const { data, error } = await client.rpc('admin_get_prize_pool_funding_audit')
+  throwIfError(error)
+  return data
+}
+
+export async function setPrizePoolFundingPercentage(percentage) {
+  if (typeof percentage === 'string' && !percentage.trim()) {
+    throw new Error('Enter an approved funding percentage.')
   }
-  if (!Number.isFinite(rolloverAmount) || rolloverAmount < 0) {
-    throw new Error('Rollover amount must be zero or greater.')
+  const value = Number(percentage)
+  if (!Number.isFinite(value) || value < 0 || value > 100 ||
+    Number(value.toFixed(2)) !== value) {
+    throw new Error('Funding percentage must be between 0 and 100 with up to two decimal places.')
   }
   const client = requireClient()
-  const { error } = await client
-    .from('prize_pools')
-    .update({
-      allocated_amount: allocatedAmount,
-      rollover_amount: rolloverAmount,
-      currency: changes.currency.trim().toUpperCase(),
-    })
-    .eq('id', poolId)
+  const { error } = await client.rpc('admin_set_prize_pool_funding_percentage', {
+    p_percentage: value,
+  })
   throwIfError(error)
+}
+
+export async function loadDrawPrizePoolSnapshot(drawId) {
+  const client = requireClient()
+  const { data, error } = await client.rpc('admin_get_draw_prize_pool_snapshot', {
+    p_draw_id: drawId,
+  })
+  throwIfError(error)
+  return data
+}
+
+export async function calculateDrawPrizePool(drawId) {
+  const client = requireClient()
+  const { data, error } = await client.rpc('admin_calculate_draw_prize_pool', {
+    p_draw_id: drawId,
+  })
+  throwIfError(error)
+  return data
 }
 
 export function createDrawSimulation() {

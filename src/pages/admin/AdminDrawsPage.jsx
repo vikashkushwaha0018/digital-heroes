@@ -9,16 +9,18 @@ import {
 } from '../../components/admin/AdminPrimitives.jsx'
 import {
   listDraws,
-  loadDrawPrizePools,
+  getPrizePoolFundingPercentage,
+  getPrizePoolFundingAudit,
+  setPrizePoolFundingPercentage,
+  loadDrawPrizePoolSnapshot,
+  calculateDrawPrizePool,
   listDrawEligibility,
   saveDraw,
-  updateDrawPrizePool,
   updateDrawStatus,
 } from '../../services/adminService.js'
+import { addMinorUnits } from '../../utils/prizePool.js'
 
 const currentMonth = new Date().toISOString().slice(0, 7)
-const amountInput =
-  'w-28 rounded-lg border border-slate-200 px-2.5 py-2 text-sm outline-none focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/10'
 
 function toLocalDateTimeInput(value) {
   if (!value) return ''
@@ -28,11 +30,69 @@ function toLocalDateTimeInput(value) {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
 
+function moneyFromMinor(amountMinor, currency) {
+  const amount = Number(amountMinor)
+  if (!Number.isSafeInteger(amount) || !/^[A-Z]{3}$/.test(currency || '')) return 'Unavailable'
+  return new Intl.NumberFormat(undefined, { style: 'currency', currency }).format(amount / 100)
+}
+
+function PoolAccountingSnapshot({ snapshot, periodStart }) {
+  const periodLabel = new Date(`${periodStart}T00:00:00`).toLocaleDateString(undefined, {
+    month: 'long',
+    year: 'numeric',
+  })
+  const totalPoolMinor = addMinorUnits(snapshot.funding_minor, snapshot.opening_rollover_minor)
+
+  return (
+    <article className="rounded-xl border border-slate-200 p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="font-semibold">
+          {periodLabel} · {snapshot.currency} · {snapshot.outcome_finalized ? 'Finalized accounting' : 'Funding snapshot · draw outcomes pending'}
+        </h3>
+        <span className="text-xs text-slate-500">Revision {snapshot.revision} · {new Date(snapshot.calculated_at).toLocaleString()}</span>
+      </div>
+      <dl className="mt-3 grid gap-3 text-sm sm:grid-cols-2">
+        <div><dt className="text-xs text-slate-500">Verified live subscription revenue</dt><dd className="mt-1 font-medium">{moneyFromMinor(snapshot.revenue_minor, snapshot.currency)}</dd></div>
+        <div><dt className="text-xs text-slate-500">New pool contribution ({snapshot.funding_percentage}%)</dt><dd className="mt-1 font-medium">{moneyFromMinor(snapshot.funding_minor, snapshot.currency)}</dd></div>
+        <div><dt className="text-xs text-slate-500">Opening jackpot rollover (separate)</dt><dd className="mt-1 font-medium">{moneyFromMinor(snapshot.opening_rollover_minor, snapshot.currency)}</dd></div>
+        <div><dt className="text-xs text-slate-500">Calculated pool total, including opening rollover</dt><dd className="mt-1 font-semibold">{totalPoolMinor == null ? 'Unavailable' : moneyFromMinor(totalPoolMinor, snapshot.currency)}</dd></div>
+        <div><dt className="text-xs text-slate-500">Closing jackpot rollover</dt><dd className="mt-1 font-medium">{snapshot.closing_rollover_minor == null ? 'Pending published results' : moneyFromMinor(snapshot.closing_rollover_minor, snapshot.currency)}</dd></div>
+        <div><dt className="text-xs text-slate-500">Verified captured payments counted</dt><dd className="mt-1">{snapshot.payment_count}</dd></div>
+        <div><dt className="text-xs text-slate-500">Payments excluded due to refunds</dt><dd className="mt-1">{snapshot.refunded_payment_count}</dd></div>
+        <div><dt className="text-xs text-slate-500">Test/unknown-mode payments excluded</dt><dd className="mt-1">{snapshot.excluded_non_live_payment_count}</dd></div>
+        <div><dt className="text-xs text-slate-500">Recorded completed payouts</dt><dd className="mt-1 font-medium">{snapshot.outcome_finalized ? moneyFromMinor(snapshot.paid_out_minor, snapshot.currency) : 'Pending winner verification'}</dd></div>
+      </dl>
+      <div className="mt-4 space-y-2">
+        {snapshot.tier_details.map((tier) => (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 px-3 py-2 text-sm" key={tier.tier}>
+            <span className="font-medium">{tier.tier.replace('_', ' ')} · {tier.allocation_percentage}%</span>
+            <span>{moneyFromMinor(tier.allocation_minor, snapshot.currency)} allocated</span>
+            <span>{tier.verified_winner_count == null ? 'Winner verification pending' : `${tier.verified_winner_count} verified winner(s)`}</span>
+            <span>{moneyFromMinor(tier.distributable_minor, snapshot.currency)} distributable</span>
+            {tier.paid_minor > 0 && <span className="text-emerald-800">{moneyFromMinor(tier.paid_minor, snapshot.currency)} recorded paid</span>}
+          </div>
+        ))}
+      </div>
+      <p className="mt-3 text-xs text-slate-500">
+        The total is new pool contribution plus opening jackpot rollover; rollover is shown separately and is included only once in the total. Tier percentages apply to the new contribution. The five-number distributable amount also includes the opening rollover.
+        Jackpot rollover is finalized only after publication and winner verification, and is retained only when there are no verified five-number winners.
+        {!snapshot.outcome_finalized && <> Winner counts, payouts, and closing rollover are not final until the draw is published and every winner is verified.</>}
+        {snapshot.outcome_finalized && snapshot.unclaimed_lower_tiers_minor > 0 && (
+          <> Unclaimed lower-tier funds total {moneyFromMinor(snapshot.unclaimed_lower_tiers_minor, snapshot.currency)}; their disposition is not configured.</>
+        )}
+      </p>
+    </article>
+  )
+}
+
 function AdminDrawsPage() {
   const [draws, setDraws] = useState([])
   const [selectedId, setSelectedId] = useState('')
-  const [pools, setPools] = useState([])
-  const [poolDrafts, setPoolDrafts] = useState({})
+  const [fundingPercentage, setFundingPercentage] = useState('')
+  const [savedFundingPercentage, setSavedFundingPercentage] = useState(null)
+  const [fundingAudit, setFundingAudit] = useState([])
+  const [poolSnapshot, setPoolSnapshot] = useState(null)
+  const [poolSnapshotRequestKey, setPoolSnapshotRequestKey] = useState('')
   const [eligibility, setEligibility] = useState([])
   const [eligibilityPage, setEligibilityPage] = useState(1)
   const [eligibilityTotal, setEligibilityTotal] = useState(0)
@@ -43,6 +103,7 @@ function AdminDrawsPage() {
     closes_at: '',
   })
   const [loading, setLoading] = useState(true)
+  const [poolConfigurationLoading, setPoolConfigurationLoading] = useState(true)
   const [working, setWorking] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -120,21 +181,41 @@ function AdminDrawsPage() {
 
   useEffect(() => {
     let active = true
-    if (!selectedId) {
-      return undefined
-    }
-    loadDrawPrizePools(selectedId)
-      .then((result) => {
+    Promise.all([getPrizePoolFundingPercentage(), getPrizePoolFundingAudit()])
+      .then(([percentage, audit]) => {
         if (!active) return
-        setPools(result)
-        setPoolDrafts(Object.fromEntries(result.map((pool) => [pool.id, {
-          allocated_amount: pool.allocated_amount,
-          rollover_amount: pool.rollover_amount,
-          currency: pool.currency,
-        }])))
+        setSavedFundingPercentage(percentage)
+        setFundingPercentage(percentage == null ? '' : String(percentage))
+        setFundingAudit(audit)
       })
       .catch((loadError) => {
         if (active) setError(loadError.message)
+      })
+      .finally(() => {
+        if (active) setPoolConfigurationLoading(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [])
+
+  useEffect(() => {
+    let active = true
+    if (!selectedId) {
+      return undefined
+    }
+    const requestKey = selectedId
+    loadDrawPrizePoolSnapshot(selectedId)
+      .then((result) => {
+        if (!active) return
+        setPoolSnapshot(result)
+        setPoolSnapshotRequestKey(requestKey)
+      })
+      .catch((loadError) => {
+        if (!active) return
+        setPoolSnapshot(null)
+        setPoolSnapshotRequestKey(requestKey)
+        setError(loadError.message)
       })
     return () => {
       active = false
@@ -166,6 +247,8 @@ function AdminDrawsPage() {
 
   const eligibilityLoading =
     Boolean(selectedId) && eligibilityRequestKey !== `${selectedId}:${eligibilityPage}`
+  const poolSnapshotLoading =
+    Boolean(selectedId) && poolSnapshotRequestKey !== selectedId
 
   async function createOrUpdateDraw(event) {
     event.preventDefault()
@@ -200,15 +283,39 @@ function AdminDrawsPage() {
     }
   }
 
-  async function savePools(event) {
+  async function saveFundingConfiguration(event) {
     event.preventDefault()
     setWorking(true)
     setError('')
     setNotice('')
     try {
-      await Promise.all(pools.map((pool) => updateDrawPrizePool(pool.id, poolDrafts[pool.id])))
-      setPools(await loadDrawPrizePools(selectedId))
-      setNotice('Prize pool amounts saved.')
+      await setPrizePoolFundingPercentage(fundingPercentage)
+      const [saved, audit] = await Promise.all([
+        getPrizePoolFundingPercentage(),
+        getPrizePoolFundingAudit(),
+      ])
+      setSavedFundingPercentage(saved)
+      setFundingPercentage(String(saved))
+      setFundingAudit(audit)
+      setNotice('Prize pool funding percentage saved. Recalculate each draw to create a new accounting snapshot.')
+    } catch (poolError) {
+      setError(poolError.message)
+    } finally {
+      setWorking(false)
+    }
+  }
+
+  async function calculatePool() {
+    setWorking(true)
+    setError('')
+    setNotice('')
+    try {
+      const result = await calculateDrawPrizePool(selectedId)
+      setPoolSnapshot(result)
+      setPoolSnapshotRequestKey(selectedId)
+      setNotice(result.configured
+        ? 'Accounting snapshot calculated from verified payment records.'
+        : 'Funding percentage is not configured. No pool amounts were calculated.')
     } catch (poolError) {
       setError(poolError.message)
     } finally {
@@ -245,7 +352,7 @@ function AdminDrawsPage() {
             <input className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm" disabled={working || selectedDraw?.status === 'published'} min={form.opens_at} onChange={(event) => setForm({ ...form, closes_at: event.target.value })} required type="datetime-local" value={form.closes_at} />
           </label>
           <p className="mt-3 rounded-lg bg-slate-50 p-3 text-xs leading-5 text-slate-500">
-            Draw method selection is pending product-owner approval. Existing schema defaults and stored methods are informational only; they cannot be run or published.
+            A saved period starts as a private draft. To display it to members, explicitly set its status to scheduled or open in Draw operations. Drafts and cancelled periods are not visible to members. Draw method selection is pending product-owner approval; draws cannot be run or published.
           </p>
           <button className="mt-4 inline-flex items-center gap-2 rounded-lg bg-[#142126] px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50" disabled={working || selectedDraw?.status === 'published'} type="submit"><Save size={15} /> {selectedDraw ? 'Save draw changes' : 'Save draw period'}</button>
         </form>
@@ -302,24 +409,97 @@ function AdminDrawsPage() {
             {selectedDraw.status === 'published' && selectedDraw.results && <pre className="mt-4 overflow-x-auto rounded-xl bg-slate-950 p-4 text-xs leading-5 text-emerald-100">{JSON.stringify(selectedDraw.results, null, 2)}</pre>}
           </div>
 
-          <form className="rounded-2xl border border-slate-200 bg-white p-5" onSubmit={savePools}>
-            <div className="mb-4"><h2 className="font-semibold">Prize tiers</h2><p className="mt-1 text-xs text-slate-500">Set amounts from the trusted pool ledger. Only the five-number tier may roll over.</p></div>
-            <div className="space-y-3">
-              {pools.map((pool) => (
-                <div className="grid grid-cols-1 gap-2 rounded-xl bg-slate-50 p-3 sm:grid-cols-[1fr_auto_auto]" key={pool.id}>
-                  <div className="self-center"><p className="text-sm font-semibold capitalize">{pool.tier.replace('_', ' ')}</p><p className="text-xs text-slate-500">{pool.allocation_percentage}% allocation</p></div>
-                  <label className="text-[11px] font-medium text-slate-500">Amount
-                    <input aria-label={`${pool.tier} amount`} className={`${amountInput} mt-1 block`} min="0" onChange={(event) => setPoolDrafts({ ...poolDrafts, [pool.id]: { ...poolDrafts[pool.id], allocated_amount: event.target.value } })} required step="0.01" type="number" value={poolDrafts[pool.id]?.allocated_amount ?? pool.allocated_amount} />
+          <div className="space-y-4">
+            <form className="rounded-2xl border border-slate-200 bg-white p-5" onSubmit={saveFundingConfiguration}>
+              <div className="mb-4">
+                <h2 className="font-semibold">Prize-pool funding configuration</h2>
+                <p className="mt-1 text-xs leading-5 text-slate-500">
+                  The approved rate is 10% of verified subscription revenue. Changes are admin-only and recorded in the audit history.
+                </p>
+              </div>
+              {poolConfigurationLoading ? <LoadingState label="Loading funding configuration…" /> : (
+                <>
+                  <label className="block text-xs font-semibold text-slate-600">
+                    Subscription revenue allocated to prize pools (%)
+                    <input
+                      aria-label="Subscription revenue allocation percentage"
+                      className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm"
+                      max="100"
+                      min="0"
+                      onChange={(event) => setFundingPercentage(event.target.value)}
+                      placeholder="Not configured"
+                      required
+                      step="0.01"
+                      type="number"
+                      value={fundingPercentage}
+                    />
                   </label>
-                  <label className="text-[11px] font-medium text-slate-500">Rollover
-                    <input aria-label={`${pool.tier} rollover`} className={`${amountInput} mt-1 block disabled:bg-slate-100`} disabled={pool.tier !== 'five_number'} min="0" onChange={(event) => setPoolDrafts({ ...poolDrafts, [pool.id]: { ...poolDrafts[pool.id], rollover_amount: event.target.value } })} required step="0.01" type="number" value={poolDrafts[pool.id]?.rollover_amount ?? pool.rollover_amount} />
-                  </label>
+                  <p className="mt-2 text-xs text-slate-500">
+                    {savedFundingPercentage == null
+                      ? 'Status: not configured. Pool amounts remain unavailable.'
+                      : `Configured: ${savedFundingPercentage}% (changes apply to new calculations).`}
+                  </p>
+                  <button className="mt-3 rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-semibold disabled:opacity-50" disabled={working} type="submit">
+                    Save audited percentage
+                  </button>
+                  <div className="mt-4 border-t border-slate-100 pt-3">
+                    <h3 className="text-xs font-semibold text-slate-700">Recent configuration history</h3>
+                    {fundingAudit.length ? (
+                      <ul className="mt-2 space-y-2 text-xs text-slate-600">
+                        {fundingAudit.map((entry) => (
+                          <li key={entry.id}>
+                            {entry.previous_percentage == null
+                              ? `Initial setting: ${entry.new_percentage}%`
+                              : `${entry.previous_percentage}% → ${entry.new_percentage}%`}
+                            {' · '}{new Date(entry.changed_at).toLocaleString()}
+                            {' · '}{entry.change_source === 'migration_seed' ? 'Approved default' : 'Admin change'}
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p className="mt-2 text-xs text-slate-500">No configuration audit entries were returned.</p>
+                    )}
+                  </div>
+                </>
+              )}
+            </form>
+            <div className="rounded-2xl border border-slate-200 bg-white p-5">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h2 className="font-semibold">Verified prize-pool accounting</h2>
+                  <p className="mt-1 text-xs leading-5 text-slate-500">
+                    Only live captured Razorpay payments are included, net of processed refunds. A payment with a pending refund is excluded until it resolves. Each currency is calculated separately.
+                  </p>
+                  <p className="mt-1 text-xs leading-5 text-amber-800">
+                    Calculated allocation is not proof of escrow, transfer, or available cash. Do not describe it as funded money.
+                  </p>
                 </div>
-              ))}
-              {!pools.length && <p className="text-sm text-slate-500">No prize tier records found. Save the draw period to create its 40% / 35% / 25% tiers.</p>}
+                <button
+                  className="rounded-lg bg-[#142126] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
+                  disabled={working || savedFundingPercentage == null || poolSnapshotLoading}
+                  onClick={calculatePool}
+                  type="button"
+                >
+                  {working ? 'Calculating…' : 'Calculate pool snapshot'}
+                </button>
+              </div>
+              {poolSnapshotLoading ? <div className="mt-4"><LoadingState label="Loading pool accounting…" /></div> : !poolSnapshot?.configured ? (
+                <p className="mt-4 rounded-xl bg-amber-50 p-4 text-sm text-amber-900">
+                  Funding percentage is not configured. No pool total is estimated or displayed.
+                </p>
+              ) : poolSnapshot.snapshots?.length ? (
+                <div className="mt-4 space-y-4">
+                  {poolSnapshot.snapshots.map((snapshot) => (
+                    <PoolAccountingSnapshot key={`${snapshot.currency}-${snapshot.revision}`} periodStart={selectedDraw.period_start} snapshot={snapshot} />
+                  ))}
+                </div>
+              ) : (
+                <p className="mt-4 rounded-xl bg-slate-50 p-4 text-sm text-slate-600">
+                  No accounting snapshot exists for this draw yet. Calculate one to record verified funding for currencies with eligible payment or rollover records.
+                </p>
+              )}
             </div>
-            {!!pools.length && <button className="mt-4 rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-semibold hover:bg-slate-50 disabled:opacity-50" disabled={working || selectedDraw.status === 'published'} type="submit">Save prize amounts</button>}
-          </form>
+          </div>
         </section>
       )}
 

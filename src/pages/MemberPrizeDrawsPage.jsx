@@ -59,22 +59,24 @@ function PrizePools({ pools, published }) {
   return (
     <div className="mt-5 grid gap-3 sm:grid-cols-3">
       {tiers.map((tier) => {
-        const pool = pools.find((item) => item.tier === tier.id)
+        const tierPools = pools.filter((item) => item.tier === tier.id)
         return (
           <article className="rounded-xl border border-slate-200 bg-slate-50 p-4" key={tier.id}>
             <p className="text-sm font-semibold">{tier.label}</p>
             <p className="mt-1 text-xs text-slate-500">{tier.percentage}% of the prize pool</p>
-            {pool ? (
-              <>
-                <p className="mt-3 text-lg font-semibold">
-                  {money(pool.total_amount, pool.currency)}
-                </p>
-                {tier.rollover && Number(pool.rollover_amount) > 0 && (
-                  <p className="mt-1 text-xs text-amber-800">
-                    Includes {money(pool.rollover_amount, pool.currency)} rolled over.
-                  </p>
-                )}
-              </>
+            {tierPools.length ? (
+              <div className="mt-3 space-y-2">
+                {tierPools.map((pool) => (
+                  <div key={pool.id}>
+                    <p className="text-lg font-semibold">{money(pool.total_amount, pool.currency)}</p>
+                    {tier.rollover && Number(pool.rollover_amount) > 0 && (
+                      <p className="mt-1 text-xs text-amber-800">
+                        Includes {money(pool.rollover_amount, pool.currency)} rolled over.
+                      </p>
+                    )}
+                  </div>
+                ))}
+              </div>
             ) : (
               <p className="mt-3 text-sm text-slate-500">
                 {published ? 'No tier amount is recorded.' : 'Amounts are not public before results are published.'}
@@ -294,7 +296,9 @@ function MemberPrizeDrawsPage() {
                 ))}
               </div>
             ) : (
-              <EmptyState>No scheduled, open, or published monthly draws are currently available.</EmptyState>
+              <EmptyState>
+                No monthly draw has been configured for member display yet. An administrator must configure a period and set it to scheduled or open. Draft and cancelled draws stay private; results appear only after an authorized administrator publishes them.
+              </EmptyState>
             )}
           </section>
 
@@ -338,7 +342,15 @@ function MemberPrizeDrawsPage() {
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div>
                         <p className="font-semibold">{winner.draw ? formatPeriod(winner.draw) : 'Published draw'} · {winner.tier.replaceAll('_', ' ')}</p>
-                        <p className="mt-1 text-lg font-semibold">{money(winner.amount_awarded, winner.currency)}</p>
+                        {winner.accountingFinalized && winner.verification_status === 'approved' ? (
+                          <p className="mt-1 text-lg font-semibold">{money(winner.amount_awarded, winner.currency)}</p>
+                        ) : (
+                          <p className="mt-1 text-sm text-slate-600">
+                            {winner.verification_status === 'rejected'
+                              ? 'This winner record was not approved.'
+                              : 'Award amount is not final until every winner in this draw is verified.'}
+                          </p>
+                        )}
                       </div>
                       <StateBadge value={winner.payout_status} />
                     </div>

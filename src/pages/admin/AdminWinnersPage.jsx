@@ -12,7 +12,6 @@ import {
 import {
   getWinnerProofUrl,
   listAdminWinners,
-  recordWinnerPayout,
   reviewWinner,
 } from '../../services/adminService.js'
 
@@ -22,7 +21,6 @@ function AdminWinnersPage() {
   const [workingId, setWorkingId] = useState('')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
-  const [references, setReferences] = useState({})
 
   async function refresh() {
     setLoading(true)
@@ -89,7 +87,7 @@ function AdminWinnersPage() {
     <div>
       <PageHeading
         title="Winner management"
-        description="Review private proof uploads, record verification decisions, and track payouts. Payout can be recorded only after approval."
+        description="Review private proof uploads and record verification decisions. Winner payouts remain paused until draw publication and prize-pool accounting are approved."
         action={<button className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold hover:bg-slate-50" onClick={refresh} type="button"><RefreshCw size={15} /> Refresh</button>}
       />
       {error && <div className="mb-4"><Notice>{error}</Notice></div>}
@@ -143,10 +141,7 @@ function AdminWinnersPage() {
                         </>
                       )}
                       {winner.verification_status === 'approved' && winner.payout_status === 'pending' && (
-                        <form className="flex gap-1.5" onSubmit={(event) => { event.preventDefault(); perform(winner, () => recordWinnerPayout(winner.id, references[winner.id]), 'Payout recorded as paid.') }}>
-                          <input aria-label="Payout reference" className="w-28 rounded-md border border-slate-200 px-2 py-1.5 text-xs" maxLength={120} onChange={(event) => setReferences({ ...references, [winner.id]: event.target.value })} placeholder="Reference" value={references[winner.id] || ''} />
-                          <button className="rounded-lg bg-[#142126] px-2.5 py-1.5 text-xs font-semibold text-white disabled:opacity-50" disabled={workingId === winner.id} type="submit">Mark paid</button>
-                        </form>
+                        <span className="text-xs text-amber-800">Payouts paused</span>
                       )}
                       {(winner.payout_status === 'paid' || winner.verification_status === 'rejected') && <span className="text-xs text-slate-400">No action</span>}
                     </div>
